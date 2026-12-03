@@ -372,9 +372,11 @@ downloads keep embedded tracks unchanged; selection controls are disabled there.
 Closing the dialog does not start a conversion or change any Plex preference.
 
 The options are read with the signed-in user's access and checked again when
-preparing. Season choices match language, track title, codec/channels and flags
-such as forced/SDH/commentary across every episode; ambiguous or missing matches
-are excluded. Full metadata is fetched because children lists may omit streams.
+preparing. Season choices prefer exact track descriptions. Audio tracks can also
+match across encoding differences when every episode has one track with the same
+language, edition and role. An explicit French dub marker (VFF, VFQ or VFI)
+can identify the edition even when a file has the wrong language tag. Missing
+or ambiguous matches are excluded. Full metadata is fetched because children lists may omit streams.
 Multi-part season episodes require individual-file selection.
 
 Explicit selection uses Plex's documented per-user stream selection API. This

@@ -1,5 +1,5 @@
 // Stream choices are rebuilt from authenticated Plex metadata on every request.
-// A season uses exact, unambiguous track descriptions common to every episode.
+// Prefer exact season matches; audio encoding can vary between episodes.
 export interface StreamSelection { audio?: string; subtitle?: string }
 export interface StreamOption { id: string; label: string }
 export interface StreamSource { metadata: any; part: any; mediaIndex: number; partIndex: number }
@@ -14,8 +14,8 @@ function description(stream: any): string {
     clean(stream.title), clean(stream.codec), Number(stream.channels) || 0,
     selected(stream.forced), selected(stream.hearingImpaired), selected(stream.visualImpaired), selected(stream.commentary)]);
 }
-function label(stream: any): string {
-  const title = clean(stream.extendedDisplayTitle || stream.displayTitle) ||
+function label(stream: any, seasonTitle?: string): string {
+  const title = seasonTitle || clean(stream.extendedDisplayTitle || stream.displayTitle) ||
     [clean(stream.language) || clean(stream.languageTag || stream.languageCode) || 'Unknown language',
       clean(stream.title), clean(stream.codec).toUpperCase(), stream.channels ? `${Number(stream.channels)} ch` : ''].filter(Boolean).join(' · ');
   return [title, selected(stream.forced) ? 'Forced' : '', selected(stream.hearingImpaired) ? 'SDH' : '',
@@ -24,12 +24,35 @@ function label(stream: any): string {
 const choiceId = (stream: any, season: boolean) => season
   ? `match:${Buffer.from(description(stream)).toString('base64url')}` : `stream:${Number(stream.id)}`;
 
+function seasonAudioChoice(stream: any): StreamOption | undefined {
+  // Keep edition and role words. Only discard standalone encoding details.
+  const title = clean(stream.title)
+    .replace(/\b(?:ac-?3|e-?ac-?3|aac|dts(?:-hd(?: ma)?)?|truehd|flac|mp3|[1-9]\.[0-9](?:\.[0-9])?)\b/gi, ' ')
+    .replace(/\s+/g, ' ').trim();
+  // A named French dub can carry the container's default English tag.
+  const frenchDub = /^(?:(?:french|français|francais)\s+)?(?:vff|vfq|vfi)\b/i.test(title);
+  const language = frenchDub ? 'fr' : clean(stream.languageTag || stream.languageCode || stream.language).toLowerCase();
+  if (!language || language === 'und') return;
+  const key = ['season-audio', language, title.toLowerCase(), selected(stream.forced), selected(stream.hearingImpaired),
+    selected(stream.visualImpaired), selected(stream.commentary)];
+  const name = frenchDub ? title : [clean(stream.language) || language, title].filter(Boolean).join(' · ');
+  return { id: `match:${Buffer.from(JSON.stringify(key)).toString('base64url')}`, label: label(stream, name) };
+}
+
+function matches(stream: any, id: string, season: boolean) {
+  return choiceId(stream, season) === id ||
+    (season && Number(stream.streamType) === 2 && seasonAudioChoice(stream)?.id === id);
+}
+
 function options(sources: StreamSource[], type: number, season: boolean): StreamOption[] {
   if (!sources.length) return [];
+  const uniqueInEveryFile = (id: string) => sources.every(source =>
+    streams(source, type).filter((candidate: any) => matches(candidate, id, season)).length === 1);
   return streams(sources[0], type).flatMap((stream: any) => {
     const id = choiceId(stream, season);
-    if (!sources.every(source => streams(source, type).filter((s: any) => choiceId(s, season) === id).length === 1)) return [];
-    return [{ id, label: season ? label(stream) : `${label(stream)} · Track ${stream.id}` }];
+    if (uniqueInEveryFile(id)) return [{ id, label: season ? label(stream) : `${label(stream)} · Track ${stream.id}` }];
+    const fallback = season && type === 2 ? seasonAudioChoice(stream) : undefined;
+    return fallback && uniqueInEveryFile(fallback.id) ? [fallback] : [];
   });
 }
 
@@ -54,7 +77,7 @@ export function resolveStreams(sources: StreamSource[], season: boolean, selecti
   if (!audio || !subtitle) throw new Error('The selected tracks are no longer available for every file. Reopen download options.');
   const resolved = sources.map(source => {
     const result: ResolvedStreams = {};
-    if (audio.id !== 'plex') result.audioId = Number(streams(source, 2).find((s: any) => choiceId(s, season) === audio.id).id);
+    if (audio.id !== 'plex') result.audioId = Number(streams(source, 2).find((s: any) => matches(s, audio.id, season)).id);
     if (subtitle.id === 'none') result.subtitleId = 0;
     else if (subtitle.id !== 'plex') result.subtitleId = Number(streams(source, 3).find((s: any) => choiceId(s, season) === subtitle.id).id);
     if (explicitSelection(selection) && !validId(source.part.id)) throw new Error('Plex did not provide a valid media part for track selection.');
