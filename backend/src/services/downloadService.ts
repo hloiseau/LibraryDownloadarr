@@ -54,6 +54,7 @@ interface DownloadJob {
   subtitleLabel: string;
   removing?: Promise<void>;
 }
+type ListedDownload = DownloadSnapshot | { id: string; createdAt: number; state: 'unavailable' };
 export interface DownloadSnapshot {
   id: string;
   title: string;
@@ -524,11 +525,11 @@ export class DownloadService {
     }
   }
 
-  async list(owner: string, credentials: DownloadCredentials): Promise<DownloadSnapshot[]> {
+  async list(owner: string, credentials: DownloadCredentials): Promise<ListedDownload[]> {
     const server = normalizeServer(credentials.serverUrl);
     const jobs = [...this.jobs.values()].filter(job => job.owner === owner && job.serverUrl === server &&
       !job.removing && (job.expiresAt > Date.now() || job.state === 'sending'));
-    const snapshots: DownloadSnapshot[] = [];
+    const snapshots: ListedDownload[] = [];
     for (const job of jobs) {
       try {
         await this.status(job.id, owner, credentials);
@@ -544,9 +545,12 @@ export class DownloadService {
         }
         if (!job.removing && this.jobs.get(job.id) === job) snapshots.push(this.snapshot(job));
       } catch (error) {
-        // Cancellation/eviction may race a refresh. Other errors must remain
-        // visible so the page does not silently present stale files as ready.
-        if (!(error instanceof DownloadError) || error.status !== 404) throw error;
+        if (error instanceof DownloadError && error.status === 404) continue;
+        if (!(error instanceof DownloadError) && !axios.isAxiosError(error)) throw error;
+        // Keep cancellation possible without disclosing metadata after access changes.
+        if (!job.removing && this.jobs.get(job.id) === job) {
+          snapshots.push({ id: job.id, createdAt: job.createdAt, state: 'unavailable' });
+        }
       }
     }
     return snapshots.sort((a, b) => b.createdAt - a.createdAt);

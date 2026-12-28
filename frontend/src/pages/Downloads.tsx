@@ -7,7 +7,7 @@ import { useMobileMenu } from '../hooks/useMobileMenu';
 import { useDownloads } from '../contexts/DownloadContext';
 import { api } from '../services/api';
 import { savePreparedFile } from '../services/nativeDownload';
-import { DownloadHistoryEntry, PreparedDownload } from '../types';
+import { DownloadHistoryEntry } from '../types';
 
 const qualityLabel = (quality: string | null) => ({
   original: 'Original', '720p-2': '720p · 2 Mbps', '720p-4': '720p · 4 Mbps', '1080p-8': '1080p · 8 Mbps',
@@ -18,10 +18,17 @@ const sizeLabel = (bytes: number | null) => bytes == null ? 'Size not recorded'
 const mediaPath = (key: string) => `/media/${encodeURIComponent(key)}`;
 const actionClass = 'px-3 py-2 rounded-lg text-sm bg-dark-200 hover:bg-dark-50 disabled:opacity-50 disabled:cursor-not-allowed';
 
+type ListedDownload = Awaited<ReturnType<typeof api.listPreparedDownloads>>[number];
 export const DownloadJobCard: React.FC<{
-  job: PreparedDownload; busy: boolean; unavailable: boolean;
+  job: ListedDownload; busy: boolean; unavailable: boolean;
   onSave: () => void; onRemove: () => void;
-}> = ({ job, busy, unavailable, onSave, onRemove }) => (
+}> = ({ job, busy, unavailable, onSave, onRemove }) => job.state === 'unavailable' ? (
+  <article className="rounded-xl border border-dark-50 bg-dark-100 p-4 space-y-3">
+    <h3>Task started {dateLabel(job.createdAt)}</h3>
+    <p className="text-sm text-amber-400">Cannot verify this task. We’ll retry automatically. Cancel it to free a slot.</p>
+    <button className={actionClass} disabled={busy} onClick={onRemove}>Cancel task</button>
+  </article>
+) : (
   <article className="rounded-xl border border-dark-50 bg-dark-100 p-4 space-y-3 min-w-0">
     <div>
       <Link to={mediaPath(job.ratingKey)} className="font-semibold hover:text-primary-400 break-words">{job.title}</Link>
@@ -63,7 +70,7 @@ export const DownloadHistoryList: React.FC<{ entries: DownloadHistoryEntry[] }> 
 export const Downloads: React.FC = () => {
   const { isMobileMenuOpen, toggleMobileMenu, closeMobileMenu } = useMobileMenu();
   const { downloads, removeDownload } = useDownloads();
-  const [jobs, setJobs] = useState<PreparedDownload[]>([]);
+  const [jobs, setJobs] = useState<ListedDownload[]>([]);
   const [history, setHistory] = useState<DownloadHistoryEntry[]>([]);
   const [jobsLoading, setJobsLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -121,7 +128,7 @@ export const Downloads: React.FC = () => {
     return () => { stopped = true; clearTimeout(timer); };
   }, [offset, search, refresh]);
 
-  const act = async (job: PreparedDownload, action: 'save' | 'remove') => {
+  const act = async (job: ListedDownload, action: 'save' | 'remove') => {
     if (actions.current.has(job.id)) return;
     actions.current.add(job.id); setBusy([...actions.current]);
     setActionError(''); setNotice('');
@@ -149,8 +156,8 @@ export const Downloads: React.FC = () => {
 
   const active = jobs.filter(job => job.state === 'preparing' || job.state === 'sending');
   const ready = jobs.filter(job => job.state === 'ready');
-  const failed = jobs.filter(job => job.state === 'error');
-  const card = (job: PreparedDownload) => <DownloadJobCard key={job.id} job={job} busy={busy.includes(job.id)}
+  const failed = jobs.filter(job => job.state === 'error' || job.state === 'unavailable');
+  const card = (job: ListedDownload) => <DownloadJobCard key={job.id} job={job} busy={busy.includes(job.id)}
     unavailable={!!jobsError} onSave={() => void act(job, 'save')} onRemove={() => void act(job, 'remove')} />;
 
   return (

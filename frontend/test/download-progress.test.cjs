@@ -203,6 +203,8 @@ test('downloads cards expose progress, ready save, transfer and failure states; 
   const card = state => renderToStaticMarkup(React.createElement(DownloadJobCard, { job: { ...job, state }, busy: false }));
   assert.match(card('preparing'), /aria-valuenow="42"/);
   assert.match(card('preparing'), /Cancel task/);
+  assert.match(card('unavailable'), /Cancel task/);
+  assert.doesNotMatch(card('unavailable'), /href=|Save file/);
   assert.match(card('ready'), /Save file/);
   assert.match(card('ready'), /720p · 2 Mbps/);
   assert.match(card('ready'), /href="\/media\/25"/);

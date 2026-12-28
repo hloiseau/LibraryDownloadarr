@@ -177,7 +177,7 @@ class ApiClient {
     return (await this.client.get('/media/download-history', { params })).data;
   }
 
-  async listPreparedDownloads(): Promise<PreparedDownload[]> {
+  async listPreparedDownloads(): Promise<(PreparedDownload | { id: string; createdAt: number; state: 'unavailable' })[]> {
     return (await this.client.get('/downloads')).data.jobs;
   }
 

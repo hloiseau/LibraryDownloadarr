@@ -68,6 +68,7 @@ async function fixture(t, options = {}) {
     if (url.pathname.startsWith('/library/metadata/')) {
       const id = url.pathname.split('/')[3];
       if (id === '999') return send({}, 403);
+      if (id === state.unreachable) return send({}, 503);
       const items = url.pathname.endsWith('/children') ? [media('2'), media('3')] : [media(id)];
       items.forEach(item => { if (state.durations?.[item.ratingKey] !== undefined) item.duration = state.durations[item.ratingKey]; });
       if (state.sourceSize) items.forEach(item => { item.Media[0].Part[0].size = state.sourceSize; });
@@ -418,6 +419,21 @@ test('permission revocation during conversion is enforced before transfer', asyn
   assert.ok(!f.requests.some(r => r.path.endsWith('/media')));
 });
 
+test('one unavailable title in a full queue leaves both tasks manageable', async t => {
+  const f = await fixture(t, { status: 'available' });
+  const first = await f.service.create('alice', f.credentials, request);
+  const second = await f.service.create('alice', f.credentials, { ...request, ratingKey: '2', partKey: '/library/parts/2/file.mkv' });
+  f.state.unreachable = '1';
+  const retry = () => f.service.create('alice', f.credentials, { ...request, quality: '720p-4' });
+  await assert.rejects(retry(), { status: 429 });
+  const jobs = await f.service.list('alice', f.credentials);
+  assert.deepEqual(jobs.find(j => j.id === first.id), { id: first.id, state: 'unavailable', createdAt: first.createdAt });
+  assert.equal(jobs.find(j => j.id === second.id).state, 'ready');
+  await f.service.cancel(first.id, 'alice');
+  f.state.unreachable = undefined;
+  assert.equal((await retry()).state, 'preparing');
+});
+
 test('queue failures, cancellation, and per-user limits are handled', async t => {
   const f = await fixture(t);
   const jobs = await Promise.all([f.service.create('alice', f.credentials, request), f.service.create('alice', f.credentials, { ...request, quality: '1080p-8' })]);
@@ -521,11 +537,12 @@ test('list and status withdraw titles when Plex or library policy access is revo
     f.state.sourceSize = mode === 'source' ? 1234567 : undefined;
     app.settings['download_policy:alice'] = mode === 'policy'
       ? JSON.stringify({ enabled: true, qualities: ['720p-2'], libraries: ['other-library'], serverId: 'server-1' }) : '';
-    for (const path of ['', `/${job.id}`]) {
-      const response = await app.call(path);
-      assert.equal(response.status, mode === 'source' ? 409 : 403);
-      assert.doesNotMatch(await response.text(), /Title 1|shared-token|admin-token/);
-    }
+    const list = await app.call('');
+    assert.equal(list.status, 200);
+    assert.deepEqual(await list.json(), { jobs: [{ id: job.id, createdAt: job.createdAt, state: 'unavailable' }] });
+    const response = await app.call(`/${job.id}`);
+    assert.equal(response.status, mode === 'source' ? 409 : 403);
+    assert.doesNotMatch(await response.text(), /Title 1|shared-token|admin-token/);
   }
   assert.equal(f.requests.filter(req => req.path.endsWith('/add')).length, 1);
 });
